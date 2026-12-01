@@ -22,6 +22,7 @@ import {
 } from '../systems/collision-world.js';
 import { loadSettings, saveSettings, resetSettings, DEFAULT_SETTINGS } from '../utils/settings.js';
 import { SoundLibrary, SOUND_EVENTS, EVENT_DUCK } from '../utils/sound-library.js';
+import { KikooSession } from '../utils/kikoo-session.js';
 
 export class Game {
   constructor() {
@@ -35,6 +36,7 @@ export class Game {
     // loading | ready | countdown | playing | exploding | gameover | won | lost_to_rabbit
     // 'countdown' and 'lost_to_rabbit' are Jana Bunny only.
     this.state = 'loading';
+    this.kikoo = new KikooSession();
     // Game mode: 'sprint' (Sprint Run, default) or 'jana_bunny' (race vs AI rabbit).
     // Toggled on the start screen via the mode pill.
     this.gameMode = 'sprint';
@@ -5861,6 +5863,7 @@ export class Game {
       this._showContinueOption();
     } else {
       this._hideContinueOption();
+      this.kikoo.finish(this, 'lost');
     }
   }
 
@@ -5869,7 +5872,7 @@ export class Game {
   // the option goes away. Only one continue is granted per session.
   _showContinueOption() {
     const btn = document.getElementById('continue-btn');
-    if (!btn) return;
+    if (!btn) { this.kikoo.finish(this, 'lost'); return; }
     btn.style.display = 'inline-block';
     btn.disabled = false;
     this._continueRemainingSec = 10;
@@ -5878,6 +5881,7 @@ export class Game {
     this._continueTimer = setInterval(() => {
       this._continueRemainingSec--;
       if (this._continueRemainingSec <= 0) {
+        this.kikoo.finish(this, 'lost');
         this._hideContinueOption();
         return;
       }
@@ -5900,6 +5904,7 @@ export class Game {
   // Marks the continue consumed so subsequent deaths go straight to
   // permanent game over.
   _continuePlay() {
+    if (this.state !== 'gameover' || !this.kikoo.active || this._continueRemainingSec <= 0) return;
     if (this._continueUsed) return;
     if (this.gameMode === 'jana_bunny') return;   // Sprint Run only
     this._continueUsed = true;
@@ -5969,6 +5974,7 @@ export class Game {
   // ─────────────────────────────────────
 
   start() {
+    if (this.state !== 'ready') return;
     // Fresh session — continue is available again.
     this._continueUsed = false;
     this._invincibleUntil = 0;
@@ -5991,6 +5997,7 @@ export class Game {
       this.clock.start();
       this._playBgMusic();
       this.sounds.play('game_start');
+      this.kikoo.start(this);
     }
   }
 
@@ -6093,6 +6100,7 @@ export class Game {
   }
 
   _raceGo() {
+    if (this.state !== 'countdown') return;
     if (this.sounds) this.sounds.play('countdown_go');
     this.state = 'playing';
     // Trigger the orbit→follow camera blend when the race actually begins.
@@ -6100,6 +6108,7 @@ export class Game {
     this.clock.start();
     this._playBgMusic();
     this.sounds.play('game_start');
+    this.kikoo.start(this);
   }
 
   _cancelCountdown() {
@@ -6214,6 +6223,7 @@ export class Game {
   // recentred, parachute energy refilled, etc.) so a subsequent PLAY
   // — possibly in a DIFFERENT mode — starts from a true clean slate.
   _returnToMainMenu() {
+    this.kikoo.finish(this, ['gameover', 'exploding'].includes(this.state) ? 'lost' : 'abandoned');
     // Wipe continue state — the next PLAY (any mode) starts a fresh
     // session.
     this._continueUsed = false;
@@ -6249,6 +6259,7 @@ export class Game {
   }
 
   restart(opts = {}) {
+    this.kikoo.finish(this, ['gameover', 'exploding'].includes(this.state) ? 'lost' : 'restarted');
     // Fresh round resets the one-shot continue: PLAY AGAIN means a
     // new attempt and continues are per-attempt.
     this._continueUsed = false;
@@ -6421,10 +6432,12 @@ export class Game {
       // Fire game_start every restart too — picks one clip at random from
       // the pool just like the initial PLAY does.
       this.sounds.play('game_start');
+      this.kikoo.start(this);
     }
   }
 
   gameOver(title) {
+    this.kikoo.finish(this, 'lost');
     this.state = 'gameover';
     this._cancelCountdown();
     if (this.rabbit) { this.rabbit.dispose(); this.rabbit = null; }
@@ -6688,6 +6701,7 @@ export class Game {
     if (this._debugRabbitCam) effectiveSpeed = JANA_BUNNY.RABBIT_SPEED;
     const moveZ = effectiveSpeed * delta;
     this.distance += moveZ;
+    this.kikoo.progress(this);
 
     // Staged speed-ups every SPEED_UP_INTERVAL meters
     if (this.distance >= this.nextSpeedUpAt) {
@@ -7265,6 +7279,7 @@ export class Game {
 
   _win() {
     if (this.state !== 'playing') return;
+    this.kikoo.finish(this, 'won');
     this.state = 'won';
     this._stopBgMusic();
     // Tear down the rabbit (if any) so the next round starts clean.
